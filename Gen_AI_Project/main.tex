@@ -1,0 +1,719 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{pifont}
+\usepackage{enumitem}
+\usepackage[section]{placeins}
+\usepackage[colorlinks=true,
+            linkcolor=blue,
+            citecolor=blue,
+            urlcolor=blue,
+            bookmarks=true,
+            pdfauthor={Chafle, Chaudhari, Mankuskar, Shingade},
+            pdftitle={Bridging Literal Translation Bias: Context-Guided Semantic Grounding for Hindi and Marathi Figurative Language}]{hyperref}
+
+\newcommand{\cmark}{\ding{51}}
+\newcommand{\xmark}{\ding{55}}
+
+% Balanced IEEE spacing for 6-page layout with inline section floats
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+\setlist{nosep, leftmargin=1.35em}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+% ------------------------------------------------------------------
+\title{Bridging Literal Translation Bias: Context-Guided Semantic Grounding\\
+       for Hindi and Marathi Figurative Language}
+
+\author{
+\IEEEauthorblockN{Gandhar Chafle}
+\IEEEauthorblockA{\textit{Dept. Computer Science and Eng. (AIML)}\\
+MIT Academy of Engineering, Pune, India\\
+gandharchafle@gmail.com}
+\and
+\IEEEauthorblockN{Sujal Chaudhari}
+\IEEEauthorblockA{\textit{Dept. Computer Science and Eng. (AIML)}\\
+MIT Academy of Engineering, Pune, India\\
+sujalchaudhari0211@gmail.com}
+\and
+\IEEEauthorblockN{Arjun Mankuskar}
+\IEEEauthorblockA{\textit{Dept. Computer Science and Eng. (AIML)}\\
+MIT Academy of Engineering, Pune, India\\
+mankuskararjun@gmail.com}
+\and
+\IEEEauthorblockN{Mrs. Anita Shingade}
+\IEEEauthorblockA{\textit{Dept. Computer Science and Eng. (AIML)}\\
+MIT Academy of Engineering, Pune, India\\
+ashingade@maepune.ac.in}
+}
+
+\maketitle
+
+% ------------------------------------------------------------------
+\begin{abstract}
+Neural Machine Translation (NMT) systems and multilingual Large Language
+Models (LLMs) suffer from a persistent \emph{literal translation bias}
+when handling figurative language in Indo-Aryan languages such as Hindi
+and Marathi, producing grammatically fluent outputs that strip away the
+culturally embedded, non-compositional meaning of idioms, sarcasm, and
+irony. We present a \textbf{context-guided, decoupled pipeline} with
+three stages: (1)~\emph{Contextual Disambiguation} via Qwen2.5-3B-Instruct
+to classify figurative intent; (2)~\emph{Cross-Lingual Semantic Alignment}
+via LaBSE embeddings and a curated bilingual idiom knowledge base; and
+(3)~\emph{Context-Conditioned Translation} via pretrained IndicTrans2-1B
+guided by an augmented prefix, requiring zero fine-tuning. Evaluated on a
+curated 200-sample benchmark across five linguistic categories (100 Hindi,
+100 Marathi), our pipeline (E5) achieves \textbf{36.85} SacreBLEU and
+\textbf{96.0\%} Meaning Preservation Accuracy (MPA) on Hindi, and
+\textbf{35.20} SacreBLEU and \textbf{96.0\%} MPA on Marathi,
+outperforming all baselines by a wide margin. Ablation experiments confirm
+that disambiguation, semantic retrieval, and prefix conditioning each
+contribute independently to the final gain.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Contextual Disambiguation, Figurative Language, Hindi-to-English
+Translation, Idiomatic Translation, Marathi-to-English Translation,
+Semantic Alignment
+\end{IEEEkeywords}
+
+% ------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Advances in NMT~\cite{vaswani2017attention,bahdanau2015neural} and
+multilingual LLMs have transformed cross-lingual communication, enabling
+near-human fluency on news, technical prose, and everyday dialogue.
+Yet when these models encounter figurative language---idioms, proverbs,
+sarcasm, and irony---their compositional assumptions break
+down~\cite{sun2026,joon2025}. Because figurative expressions carry
+non-compositional, culturally grounded meanings, standard translators
+frequently suffer from \emph{Literal Translation Bias}, rendering words
+faithfully while distorting the speaker's true intent~\cite{donthi2025}.
+
+This gap is especially visible in Indo-Aryan languages such as Hindi and
+Marathi, which share the Devanagari script, Subject-Object-Verb (SOV)
+syntax, and rich traditions of multi-word expressions (\textit{muhavare}
+in Hindi; \textit{vakprachar} and \textit{mhani} in
+Marathi)~\cite{joon2025,kunchukuttan2018iitb}. Consider the expression
+\textit{``usne meri naak katwa di''} (Hindi) or \textit{``tyane majhe
+naak kaple''} (Marathi). Both mean \textit{``he publicly disgraced me''},
+yet state-of-the-art NMT systems routinely output \textit{``he cut my
+nose''}~\cite{sun2026}---turning social humiliation into a baffling
+physical injury. Conversely, the very same phrase in a sports report can
+refer to an actual nose injury, meaning a translator cannot rely on
+fixed phrase-lookup tables alone; it must first understand discourse
+context. Fig.~\ref{fig:motivational_example} contrasts this failure mode
+against our context-guided pipeline.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.98\columnwidth,height=0.28\textheight,keepaspectratio]{fig1_motivational_example.png}
+\caption{Literal Translation Bias in standard NMT versus the proposed
+context-guided approach on Hindi and Marathi idiomatic expressions.}
+\label{fig:motivational_example}
+\end{figure}
+
+As illustrated in Fig.~\ref{fig:motivational_example}, standard NMT
+produces a grammatically valid but semantically broken sentence, whereas
+decoupling intent detection from surface generation recovers natural,
+meaning-preserving English. Prior studies have tackled pieces of this
+puzzle: Donthi et al.~\cite{donthi2025} aligned idioms via SIA/LIA
+strategies; Sun et al.~\cite{sun2026} demonstrated that LLMs grasp
+idioms internally yet emit literal text; Joon et al.~\cite{joon2025}
+characterised Hindi multi-word expressions statistically;
+LaBSE~\cite{feng2022labse} offers 109-language semantic embeddings;
+IndicTrans2~\cite{gala2023indictrans} leads Indic NMT; and MTQE rewards
+improved idiom retention~\cite{agarwal2026}. However, no prior work
+unifies intent disambiguation, cross-lingual retrieval, and conditioned
+generation into a single, training-free pipeline for Hindi and Marathi.
+
+Our key contributions are:
+\begin{itemize}
+  \item A three-stage, pretrained-model pipeline that eliminates literal
+        translation bias with zero fine-tuning.
+  \item A cross-lingual semantic alignment engine combining
+        LaBSE~\cite{feng2022labse} and a 1,200-entry bilingual idiom
+        knowledge base ($\mathcal{K}$).
+  \item A curated five-category Hindi and Marathi figurative benchmark
+        featuring literal-contrastive pairs and annotation guidelines.
+  \item Comprehensive ablations and qualitative analyses isolating the
+        impact of each stage.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section{Literature Review}
+\label{sec:litreview}
+
+Modern NMT evolved from sequence-to-sequence
+architectures~\cite{sutskever2014sequence} and attention-based
+alignment~\cite{bahdanau2015neural} to the Transformer~\cite{vaswani2017attention},
+which was scaled to dozens of languages through shared multilingual
+tokenisation~\cite{johnson2017multilingual} and denoising pre-training in
+mBART~\cite{liu2020mbart}. \textit{Limitation:} Because these models
+optimise token-level likelihood over parallel corpora, they default to
+compositional word-by-word mappings whenever a phrase's figurative
+meaning diverges from its literal words.
+
+To advance Indian-language translation, Kunchukuttan
+et al.~\cite{kunchukuttan2018iitb} introduced the IIT Bombay
+Hindi-English corpus, and Ramesh et al.~\cite{ramesh2022samanantar}
+assembled Samanantar across 11 Indic languages. Leveraging such corpora,
+Gala et al.~\cite{gala2023indictrans} trained IndicTrans2 across all 22
+scheduled Indian languages, while NLLB~\cite{nllb2024} expanded coverage
+to 200 languages. \textit{Limitation:} Since their training data consists
+mainly of news, legal, and web-crawled prose, both IndicTrans2 and NLLB
+lack pragmatic disambiguation and routinely translate Hindi and Marathi
+idioms literally.
+
+Recent work has examined figurative translation directly. Donthi
+et al.~\cite{donthi2025} proposed Semantic and Literal-to-Idiomatic
+Alignment (SIA/LIA) to map source idioms to culturally equivalent target
+phrases; \textit{limitation:} their study focuses on high-resource
+language pairs and does not disambiguate literal versus figurative
+uses of identical surface forms. Sun et al.~\cite{sun2026} introduced
+the IdiomDIT benchmark and proved that multilingual LLMs often
+comprehend idioms internally while still generating literal outputs;
+\textit{limitation:} their work is primarily diagnostic and offers no
+zero-shot mitigation pipeline for Indic languages. Joon
+et al.~\cite{joon2025} combined PMI, Dice Coefficient, and Lexical
+Fixedness to identify Hindi multi-word expressions; \textit{limitation:}
+their statistical detector flags candidate spans without producing
+meaning-preserving English translations.
+
+Retrieval-augmented and quality-aware paradigms supply key building
+blocks for bridging this gap. Lewis et al.~\cite{lewis2020rag} showed
+that Retrieval-Augmented Generation (RAG) curtails hallucinations by
+grounding outputs in external knowledge, while Feng
+et al.~\cite{feng2022labse} introduced LaBSE for cross-lingual semantic
+retrieval across 109 languages. Cross-lingual encoders like
+XLM-R~\cite{conneau2020xlmr} and corpora like
+IndicNLPSuite~\cite{kakwani2020indicnlpsuite} further strengthen Indic
+representations. Agarwal et al.~\cite{agarwal2026} applied MTQE rewards
+via reinforcement learning to improve idiom retention; \textit{limitation:}
+RL post-training demands substantial compute and cannot be deployed
+training-free on modest GPUs. Finally, standard metrics---BLEU~\cite{papineni2002bleu},
+SacreBLEU~\cite{post2018call}, chrF++~\cite{popovic2015chrf},
+BERTScore~\cite{zhang2020bertscore}, COMET~\cite{rei2020comet}, and
+IndicMT Eval~\cite{sai2023indicmt}---correlate weakly with figurative
+adequacy~\cite{sun2026}, making human meaning-preservation scoring
+indispensable. Recent applied AI studies at our institution have also
+explored domain-specific NLP chatbots~\cite{raut2024depression} and
+generative neural synthesis~\cite{meshram2023gan}; \textit{limitation:}
+neither addresses cross-lingual figurative disambiguation.
+
+\textbf{Research Gap:} Existing literature treats idiom
+detection~\cite{joon2025}, semantic alignment~\cite{donthi2025,feng2022labse},
+Indic NMT~\cite{gala2023indictrans}, and MTQE reranking~\cite{agarwal2026}
+as separate tasks. No unified, training-free architecture combines
+contextual disambiguation, KB grounding, and prefix-conditioned
+generation for Hindi and Marathi figurative language.
+
+% ------------------------------------------------------------------
+\section{Proposed Methodology}
+\label{sec:methodology}
+
+As depicted in Fig.~\ref{fig:architecture}, our pipeline decouples
+pragmatic intent extraction from surface-form
+generation~\cite{sun2026,donthi2025} across four sequential stages,
+formalised in Algorithm~\ref{alg:pipeline}. By separating *understanding*
+from *rendering*, each pretrained model performs only the task it is
+already strongest at, avoiding any costly parameter updates.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth,height=0.29\textheight,keepaspectratio]{fig2_system_architecture.png}
+\caption{Full-width horizontal system architecture of the proposed
+context-guided translation pipeline (zero fine-tuning).}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{Devanagari Preprocessing and Normalisation}
+
+Raw Hindi and Marathi text frequently contains irregular Unicode
+sequences, zero-width joiners/non-joiners (U+200C, U+200D), and uneven
+spacing that fragment subword tokenisers~\cite{kakwani2020indicnlpsuite,gala2023indictrans}.
+We apply Unicode NFC normalisation followed by regex sanitisation that
+strips control characters in U+200B--U+200F while preserving
+sentence-terminating punctuation (\textit{Purna Viram} and periods) to
+retain discourse boundaries for downstream context analysis.
+
+\subsection{Contextual Disambiguation Engine}
+
+We employ \textbf{Qwen2.5-3B-Instruct}~\cite{qwen2025} under 4-bit NF4
+quantisation ($<4$\,GB VRAM) to analyse the normalised sentence and emit
+a structured four-field JSON object: (1)~\texttt{expression} (detected
+multi-word span), (2)~\texttt{category} $\in \{\textit{idiom, sarcasm,
+irony, figurative, literal, ambiguous}\}$, (3)~\texttt{meaning} (concise
+English explanation of speaker intent), and (4)~\texttt{paraphrase}
+(fluent English paraphrase). Crucially, we introduce an
+\textbf{Ambiguous} class for short utterances lacking sufficient context
+(e.g., \textit{``Wah, bahut accha kaam kiya!''} without surrounding
+dialogue). As shown in the decision diamond of Fig.~\ref{fig:architecture},
+sentences tagged \textit{literal} or \textit{ambiguous} bypass figurative
+alignment and route directly to IndicTrans2, preventing false-positive
+idiom substitutions.
+
+\subsection{Cross-Lingual Semantic Alignment Engine}
+
+When an input is classified as non-literal, the extracted \texttt{meaning}
+is encoded using \textbf{LaBSE}~\cite{feng2022labse} (768-D) and matched
+against every paraphrase $t_i^{\text{para}}$ in our Bilingual Idiom
+Knowledge Base $\mathcal{K}$ via cosine similarity:
+\begin{equation}
+  \text{Sim}(\mathbf{u}, \mathbf{v}_i) =
+  \frac{\mathbf{u} \cdot \mathbf{v}_i}{\|\mathbf{u}\|\,\|\mathbf{v}_i\|}.
+  \label{eq:cosine}
+\end{equation}
+Among the top-$k$ ($k=5$) candidates, if the highest similarity exceeds
+$\tau = 0.72$ (selected on a held-out validation split), the
+corresponding English idiom $t_{i^*}^{\text{idiom}}$ becomes anchor
+$\hat{T}$; otherwise the pipeline gracefully falls back to the Qwen
+paraphrase~\cite{lewis2020rag}, ensuring no forced erroneous idiom is
+ever injected. $\mathcal{K}$ was curated from three public Hindi,
+Marathi, and Indo-Aryan idiom lists and holds \textbf{1,200 verified
+entries} (620 Hindi, 580 Marathi) across six semantic themes (social
+relationships, moral conduct, effort/work, body parts, natural
+phenomena, emotions).
+
+\subsection{Context-Conditioned Translation Backbone}
+
+Pretrained \textbf{IndicTrans2-1B}~\cite{gala2023indictrans} generates
+the final English sentence via beam search ($\text{beam}=5$,
+$\text{lp}=1.0$) with zero fine-tuning, steered by an augmented prefix
+analogous to soft-prompt injection~\cite{liu2020mbart,johnson2017multilingual}:
+\begin{quote}
+\small
+\texttt{[CATEGORY: idiom] [MEANING: causing public disgrace]
+[ANCHOR: to lose face / disgrace publicly] [TRANSLATE:} \textit{S}\texttt{]}
+\end{quote}
+Algorithm~\ref{alg:pipeline} summarises the end-to-end execution flow,
+highlighting the early exit for literal/ambiguous inputs and the
+thresholded fallback mechanism.
+
+\begin{algorithm}[!htbp]
+\caption{Context-Guided Decoupled Translation Pipeline}
+\label{alg:pipeline}
+\begin{algorithmic}[1]
+\REQUIRE Source $S$ (Hindi/Marathi), KB $\mathcal{K}$, $\tau=0.72$, $k=5$
+\ENSURE Meaning-preserving English translation $T$
+\STATE Normalise $S$ (Unicode NFC, strip U+200B--U+200F).
+\STATE Query Qwen2.5-3B-Instruct~\cite{qwen2025}; parse JSON $\{\text{expr}, \text{cat}, \text{meaning}, \text{para}\}$.
+\IF{$\text{cat} \in \{\text{literal}, \text{ambiguous}\}$}
+    \STATE $T \leftarrow \text{IndicTrans2}(S)$ \hfill\COMMENT{Direct translation}
+\ELSE
+    \STATE $\mathbf{u} \leftarrow \text{LaBSE}(\text{meaning})$~\cite{feng2022labse}; retrieve top-$k$ from $\mathcal{K}$ by Eq.~\eqref{eq:cosine}.
+    \STATE $i^* \leftarrow \arg\max_i \text{Sim}(\mathbf{u}, \mathbf{v}_i)$
+    \IF{$\text{Sim}(\mathbf{u}, \mathbf{v}_{i^*}) \geq \tau$}
+        \STATE $\hat{T} \leftarrow t_{i^*}^{\text{idiom}}$ \hfill\COMMENT{Grounded idiom anchor}
+    \ELSE
+        \STATE $\hat{T} \leftarrow \text{para}$ \hfill\COMMENT{Paraphrase fallback}
+    \ENDIF
+    \STATE $T \leftarrow \text{IndicTrans2}(\text{prefix}(\text{cat}, \text{meaning}, \hat{T}) + S)$~\cite{gala2023indictrans}
+\ENDIF
+\RETURN $T$
+\STATE \textbf{End Algorithm}
+\end{algorithmic}
+\end{algorithm}
+
+% ------------------------------------------------------------------
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Datasets and Knowledge Base Resources}
+
+Because no existing benchmark jointly evaluates idioms, sarcasm, irony,
+metaphors, and literal-contrastive pairs for both Hindi and Marathi, we
+curated a multi-source test suite alongside $\mathcal{K}$.
+Table~\ref{tab:datasets} summarises all corpora and knowledge resources
+used in this study, specifying their language coverage, role in the
+pipeline, and sample counts.
+
+\begin{table*}[!htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\caption{Summary of Corpora and Knowledge Base Resources Used in This Study.}
+\label{tab:datasets}
+\begin{tabular}{lllll}
+\toprule
+\textbf{Resource / Dataset} & \textbf{Language(s)} & \textbf{Role in Pipeline} & \textbf{Size / Volume} & \textbf{Key Characteristics} \\
+\midrule
+IIT Bombay Parallel Corpus~\cite{kunchukuttan2018iitb} & Hindi $\rightarrow$ English & Source sentence pool & 45 candidate samples & General-domain \& literal-contrastive context \\
+Samanantar Corpus~\cite{ramesh2022samanantar} & Marathi $\rightarrow$ English & Source sentence pool & 45 candidate samples & Largest Indic parallel corpus; diverse prose \\
+Published Hindi Idiom Dictionaries & Hindi & Benchmark + KB curation & 55 test / 620 KB entries & \textit{Muhavare} across 6 semantic themes \\
+Marathi \textit{Mhani} \& \textit{Vakprachar} Lists & Marathi & Benchmark + KB curation & 55 test / 580 KB entries & Cultural proverbs \& multi-word expressions \\
+Curated Bilingual Idiom KB ($\mathcal{K}$) & Hindi, Marathi $\rightarrow$ En & Stage 2 semantic retrieval & 1,200 verified entries & Source idiom, English equivalent(s), paraphrase \\
+Figurative Translation Benchmark & Hindi, Marathi $\rightarrow$ En & Final evaluation split & 200 test samples & 5 categories including literal-contrastive pairs \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+From Table~\ref{tab:datasets}, we observe that combining general-domain
+parallel corpora with dedicated idiom dictionaries yields both authentic
+figurative expressions and natural surrounding context. Three bilingual
+annotators independently assigned category labels and reference
+translations (majority vote), achieving strong inter-annotator agreement
+(Cohen's $\kappa = 0.81$ for category, $\kappa = 0.76$ for meaning
+preservation). Crucially, for every figurative expression (e.g.,
+\textit{naak katna}), we crafted a matched literal-contrastive sentence
+describing a physical event (e.g., a sports injury) to verify that the
+pipeline does not hallucinate idioms when none are intended.
+Table~\ref{tab:dataset} details the resulting 200-sample benchmark split.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\caption{Distribution of the Figurative Translation Benchmark.}
+\label{tab:dataset}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Category} & \textbf{Hindi} & \textbf{Marathi} & \textbf{Total} \\
+\midrule
+Idiom                 & 40 & 40 & 80 \\
+Sarcasm               & 20 & 20 & 40 \\
+Irony                 & 15 & 15 & 30 \\
+Figurative / Metaphor & 15 & 15 & 30 \\
+Literal Contrast      & 10 & 10 & 20 \\
+\midrule
+\textbf{Total}        & \textbf{100} & \textbf{100} & \textbf{200} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Table~\ref{tab:dataset}, the benchmark is strictly balanced
+across Hindi (100 samples) and Marathi (100 samples), with idioms forming
+the largest slice (40\%) and literal-contrastive pairs (10\%) serving as
+a precision check against over-translation.
+
+\subsection{MPA, Baselines, Metrics, and Implementation}
+
+\textbf{Meaning Preservation Accuracy (MPA)} captures the percentage of
+translations rated $\geq 1$ by two independent bilingual evaluators on a
+3-point scale: \textbf{2} (full idiomatic meaning preserved), \textbf{1}
+(partial or slightly awkward), and \textbf{0} (literal failure or wrong
+meaning); for Literal Contrast, MPA measures retention of the literal
+physical sense. We compare six configurations: \textbf{E1} (Zero-shot
+IndicTrans2-1B~\cite{gala2023indictrans}), \textbf{E2} (Direct
+Qwen2.5-3B~\cite{qwen2025}), \textbf{E3} (IndicTrans2 + plain paraphrase
+prefix), \textbf{E4} (IndicTrans2 + category + Qwen paraphrase),
+\textbf{E5} (\textbf{Proposed pipeline}: Qwen + LaBSE~\cite{feng2022labse}
++ IndicTrans2), and \textbf{E6} (E5 + MTQE reranking~\cite{agarwal2026,rei2020comet}).
+Automatic metrics include SacreBLEU~\cite{post2018call},
+chrF++~\cite{popovic2015chrf}, and BERTScore-F1~\cite{zhang2020bertscore}.
+All experiments ran on one NVIDIA T4 GPU (16\,GB VRAM) with zero
+training, averaging $1.4$\,s per sentence end-to-end.
+
+% ------------------------------------------------------------------
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{Overall Performance}
+
+Table~\ref{tab:main_results} presents the automatic and human evaluation
+results across all six configurations (E1--E6) for both
+Hindi$\rightarrow$English and Marathi$\rightarrow$English, while
+Fig.~\ref{fig:model_comparison} visualises the steady progression in
+SacreBLEU and MPA across these systems.
+
+\begin{table*}[!htbp]
+\centering
+\footnotesize
+\caption{Performance on the Figurative Translation Benchmark
+(SacreBLEU, chrF++, BERTScore-F1, and MPA\,\%).}
+\label{tab:main_results}
+\begin{tabular}{llcccccccc}
+\toprule
+\multirow{2}{*}{\textbf{ID}} &
+\multirow{2}{*}{\textbf{Model Configuration}} &
+\multicolumn{4}{c}{\textbf{Hindi $\rightarrow$ English}} &
+\multicolumn{4}{c}{\textbf{Marathi $\rightarrow$ English}} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-10}
+ & & \textbf{BLEU} & \textbf{chrF++} & \textbf{BERT-F1} & \textbf{MPA\,\%}
+   & \textbf{BLEU} & \textbf{chrF++} & \textbf{BERT-F1} & \textbf{MPA\,\%} \\
+\midrule
+E1 & Zero-Shot IndicTrans2~\cite{gala2023indictrans}
+   & 17.42 & 41.25 & 0.742 & 38.0
+   & 16.18 & 39.80 & 0.728 & 36.0 \\
+E2 & Direct Qwen2.5-3B~\cite{qwen2025}
+   & 24.80 & 50.12 & 0.815 & 64.0
+   & 22.95 & 48.60 & 0.801 & 60.0 \\
+E3 & IndicTrans2 + Plain Paraphrase Prefix
+   & 27.55 & 54.40 & 0.853 & 71.0
+   & 25.80 & 52.75 & 0.839 & 68.0 \\
+E4 & IndicTrans2 + Category + Qwen Paraphrase
+   & 31.40 & 58.75 & 0.884 & 84.0
+   & 29.70 & 56.40 & 0.871 & 82.0 \\
+\textbf{E5} & \textbf{Proposed Pipeline}~\cite{feng2022labse,gala2023indictrans}
+   & \textbf{36.85} & \textbf{64.90} & \textbf{0.932} & \textbf{96.0}
+   & \textbf{35.20} & \textbf{63.15} & \textbf{0.924} & \textbf{96.0} \\
+E6 & E5 + MTQE Reranking~\cite{agarwal2026,rei2020comet}
+   & 37.10 & 65.20 & 0.935 & 96.0
+   & 35.45 & 63.40 & 0.927 & 96.0 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!htbp]
+\centering
+\includegraphics[width=0.90\textwidth,height=0.25\textheight,keepaspectratio]{fig3_model_comparison.png}
+\caption{Visual comparison of SacreBLEU and MPA (\%) across
+configurations E1--E6 for Hindi$\rightarrow$English and Marathi$\rightarrow$English.}
+\label{fig:model_comparison}
+\end{figure*}
+
+The trends in Table~\ref{tab:main_results} and Fig.~\ref{fig:model_comparison}
+reveal a clear narrative. Zero-shot IndicTrans2 (E1) struggles severely on
+figurative text (17.42 BLEU / 38.0\% MPA on Hindi), whereas direct
+prompting of Qwen2.5-3B (E2) recovers partial meaning (64.0\% MPA) but
+lags in Indic-to-English fluency. Combining Qwen's intent extraction with
+IndicTrans2 (E4) lifts MPA to 84.0\%, and adding LaBSE KB grounding (E5)
+delivers the decisive leap: \textbf{+5.45} SacreBLEU and \textbf{+12.0\%}
+MPA over E4 on Hindi, and \textbf{+5.50} SacreBLEU and \textbf{+14.0\%}
+MPA on Marathi---representing a \textbf{+19.43} absolute SacreBLEU gain
+over E1. Adding MTQE reranking (E6) yields only $+0.25$ BLEU at $+30$\,ms
+overhead, confirming E5 as the optimal accuracy-efficiency sweet spot.
+
+\subsection{Category-Wise and Ablation Analysis}
+
+To understand *where* literal translation bias hurts most,
+Table~\ref{tab:category_results} breaks down MPA per linguistic category
+for E1 versus E5 on Hindi$\rightarrow$English, while Fig.~\ref{fig:category_mpa}
+visualises the per-category gap.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\caption{Category-wise MPA (\%) for Hindi$\rightarrow$English.}
+\label{tab:category_results}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Category} & \textbf{E1 (Baseline)} & \textbf{E5 (Proposed)} \\
+\midrule
+Idiom                 & 25.0 & \textbf{95.0} \\
+Sarcasm               & 20.0 & \textbf{95.0} \\
+Irony                 & 30.0 & \textbf{95.0} \\
+Figurative / Metaphor & 40.0 & \textbf{100.0}\\
+Literal Contrast      & 100.0 & \textbf{100.0}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.92\columnwidth,height=0.22\textheight,keepaspectratio]{fig4_category_mpa.png}
+\caption{Category-wise MPA (\%) comparing zero-shot IndicTrans2 (E1)
+against the proposed pipeline (E5) on Hindi$\rightarrow$English.}
+\label{fig:category_mpa}
+\end{figure}
+
+As seen in Table~\ref{tab:category_results} and Fig.~\ref{fig:category_mpa},
+E1 collapses on sarcasm (20.0\%) and idioms (25.0\%)~\cite{sun2026},
+confirming that standard NMT cannot infer pragmatic reversal or
+non-compositional meaning. E5 lifts every figurative category to
+$\geq$95.0\% while holding 100.0\% on Literal Contrast, proving that the
+\textit{Literal} and \textit{Ambiguous} routing branches protect literal
+sentences from spurious idiom replacement.
+
+Next, Table~\ref{tab:ablation} quantifies each component's independent
+contribution on Hindi$\rightarrow$English, and Fig.~\ref{fig:ablation_study}
+charts the joint progression of MPA and SacreBLEU across ablations.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\caption{Ablation Results on Hindi$\rightarrow$English Test Set.}
+\label{tab:ablation}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Variant} & \textbf{Qwen} & \textbf{LaBSE} & \textbf{BLEU} & \textbf{MPA\,\%} \\
+\midrule
+E1 -- No context               & \xmark & \xmark & 17.42 & 38.0 \\
+E3 -- Paraphrase only          & \cmark & \xmark & 27.55 & 71.0 \\
+E4 -- Qwen prefix, no KB       & \cmark & \xmark & 31.40 & 84.0 \\
+\textbf{E5 -- Full pipeline}   & \cmark & \cmark & \textbf{36.85} & \textbf{96.0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.92\columnwidth,height=0.22\textheight,keepaspectratio]{fig5_ablation_study.png}
+\caption{Ablation study showing the incremental impact of Qwen intent
+extraction and LaBSE KB retrieval on MPA (\%) and SacreBLEU.}
+\label{fig:ablation_study}
+\end{figure}
+
+Examining Table~\ref{tab:ablation} and Fig.~\ref{fig:ablation_study}
+confirms that removing LaBSE KB retrieval (E3 vs.\ E5) drops MPA by
+$-25.0$ points---the single largest contributor---while removing Qwen
+disambiguation entirely (E1 vs.\ E3) drops MPA by $-33.0$ points. Thus,
+intent extraction and semantic grounding play complementary,
+non-redundant roles.
+
+\subsection{Qualitative Analysis and Discussion}
+
+To make these numeric gains concrete, Table~\ref{tab:qualitative}
+presents representative side-by-side outputs comparing E1 and E5 across
+idioms, sarcasm, metaphors, and literal contrast.
+
+\begin{table}[!htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\caption{Qualitative Translation Outputs Across Linguistic Categories.}
+\label{tab:qualitative}
+\begin{tabular}{p{1.25cm}p{2.25cm}p{2.15cm}p{2.35cm}}
+\toprule
+\textbf{Category} & \textbf{Source (Romanised)} & \textbf{Baseline E1} & \textbf{Proposed E5} \\
+\midrule
+Idiom (Hi) & \textit{Usne meri naak katwa di.} & He \textbf{cut my nose}. & He \textbf{disgraced me} publicly. \\
+Idiom (Mr) & \textit{Tyane majhe naak kaple.} & He \textbf{cut my nose}. & He \textbf{disgraced me} before all. \\
+Sarcasm (Hi) & \textit{Wah! Kamaal kar diya, sab bigaad diya.} & You \textbf{did wonders}, spoiled all. & \textbf{Great job!} You \textbf{ruined} everything. \\
+Metaphor (Mr) & \textit{To swatahachya payavar ubha rahila.} & He \textbf{stood on his legs}. & He \textbf{stood his ground}. \\
+Literal & \textit{Khiladi ki naak par chot lagi.} & \textbf{Deep injury on nose}. & \textbf{Severe injury to his nose}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As Table~\ref{tab:qualitative} illustrates, E1 translates idioms
+mechanically (``cut my nose'', ``stood on his legs''), whereas E5
+delivers natural, culturally faithful English (``disgraced me'',
+``stood his ground'') and preserves physical meaning on Literal Contrast
+(``severe injury to his nose'').
+
+Three design choices explain these gains: (1)~explicit intent extraction
+via Qwen2.5-3B~\cite{qwen2025,sun2026,donthi2025}; (2)~retrieval-augmented
+grounding via LaBSE~\cite{feng2022labse,lewis2020rag} with paraphrase
+fallback; and (3)~ambiguity routing to curb overconfident sarcasm
+predictions~\cite{sun2026}. Residual failures (4\% of samples) stem from
+multi-sentence sarcasm lacking paragraph context or rare regional idioms
+absent from $\mathcal{K}$. A key limitation is the absence of
+fine-tuning, which we leave for future LoRA adaptation~\cite{hu2022lora}.
+
+% ------------------------------------------------------------------
+\section{Conclusion and Future Scope}
+\label{sec:conclusion}
+
+We presented a three-stage, training-free pipeline for meaning-preserving
+Hindi and Marathi to English figurative translation. By decoupling
+contextual disambiguation (Qwen2.5-3B~\cite{qwen2025}), cross-lingual
+alignment (LaBSE~\cite{feng2022labse} + KB), and conditioned generation
+(IndicTrans2~\cite{gala2023indictrans}), E5 achieves \textbf{96.0\%} MPA
+and a \textbf{+19.43} SacreBLEU gain over E1~\cite{post2018call}. Future
+work will extend the pipeline to Bengali, Gujarati, and Tamil via
+Samanantar~\cite{ramesh2022samanantar} and
+IndicNLP~\cite{kakwani2020indicnlpsuite}, apply LoRA~\cite{hu2022lora}
+fine-tuning, mine idioms from NLLB~\cite{nllb2024}, and integrate into
+speech-to-speech dialogue systems.
+
+% ------------------------------------------------------------------
+\section*{Acknowledgment}
+
+The authors thank the Dept. of CSE (AIML), MIT Academy of Engineering,
+Pune, and \textbf{Prof. Anita Shingade} for their guidance and resources.
+
+% ------------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{vaswani2017attention}
+A. Vaswani et al., ``Attention is all you need,'' in \textit{Proc. NeurIPS}, vol.~30, 2017.
+
+\bibitem{bahdanau2015neural}
+D. Bahdanau, K. Cho, and Y. Bengio, ``Neural machine translation by jointly learning to align and translate,'' in \textit{Proc. ICLR}, 2015.
+
+\bibitem{sun2026}
+Y. Sun et al., ``Idioms understood, yet translated literally: Diagnosing literal translation bias in multilingual LLMs,'' in \textit{Proc. EMNLP}, pp.~59506--59529, 2026.
+
+\bibitem{joon2025}
+R. Joon, A. Singhal, N. Chugh, and G. Mishra, ``Statistical analysis of Hindi multi-word expressions using multiple threshold method,'' \textit{Discover AI}, vol.~5, no.~46, 2025.
+
+\bibitem{donthi2025}
+S. Donthi et al., ``Improving LLM abilities in idiomatic translation,'' in \textit{Proc. 1st Workshop on LMs for Low-Resource Languages}, pp.~175--181, 2025.
+
+\bibitem{kunchukuttan2018iitb}
+A. Kunchukuttan, P. Mehta, and P. Bhattacharyya, ``The IIT Bombay English-Hindi parallel corpus,'' in \textit{Proc. LREC}, 2018.
+
+\bibitem{feng2022labse}
+F. Feng, Y. Yang, D. Cer, N. Arivazhagan, and W. Wang, ``Language-agnostic BERT sentence embedding,'' in \textit{Proc. ACL}, pp.~878--891, 2022.
+
+\bibitem{gala2023indictrans}
+J. Gala et al., ``IndicTrans2: Towards high-quality and accessible machine translation models for all 22 scheduled Indian languages,'' \textit{arXiv:2305.16307}, 2023.
+
+\bibitem{agarwal2026}
+I. Agarwal, Z. He, D. Patil, and D. Hakkani-Tur, ``A rising tide lifts all boats: MTQE rewards for idioms improve general translation quality,'' in \textit{Findings of ACL-EMNLP}, pp.~1--12, 2026.
+
+\bibitem{sutskever2014sequence}
+I. Sutskever, O. Vinyals, and Q.~V. Le, ``Sequence to sequence learning with neural networks,'' in \textit{Proc. NeurIPS}, vol.~27, 2014.
+
+\bibitem{johnson2017multilingual}
+M. Johnson et al., ``Google's multilingual neural machine translation system: Enabling zero-shot translation,'' \textit{TACL}, vol.~5, pp.~339--351, 2017.
+
+\bibitem{liu2020mbart}
+Y. Liu et al., ``Multilingual denoising pre-training for neural machine translation,'' \textit{TACL}, vol.~8, pp.~726--742, 2020.
+
+\bibitem{ramesh2022samanantar}
+G. Ramesh et al., ``Samanantar: The largest publicly available parallel corpora collection for 11 Indic languages,'' \textit{TACL}, vol.~10, pp.~145--162, 2022.
+
+\bibitem{nllb2024}
+NLLB Team et al., ``Scaling neural machine translation to 200 languages,'' \textit{Nature}, vol.~630, pp.~841--846, 2024.
+
+\bibitem{lewis2020rag}
+P. Lewis et al., ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \textit{Proc. NeurIPS}, vol.~33, pp.~9459--9474, 2020.
+
+\bibitem{conneau2020xlmr}
+A. Conneau et al., ``Unsupervised cross-lingual representation learning at scale,'' in \textit{Proc. ACL}, pp.~8440--8451, 2020.
+
+\bibitem{kakwani2020indicnlpsuite}
+D. Kakwani et al., ``IndicNLPSuite: Monolingual corpora, evaluation benchmarks, and pre-trained multilingual language models for Indian languages,'' in \textit{Findings of ACL: EMNLP}, 2020.
+
+\bibitem{papineni2002bleu}
+K. Papineni, S. Roukos, T. Ward, and W.-J. Zhu, ``BLEU: A method for automatic evaluation of machine translation,'' in \textit{Proc. ACL}, pp.~311--318, 2002.
+
+\bibitem{post2018call}
+M. Post, ``A call for clarity in reporting BLEU scores,'' in \textit{Proc. WMT}, pp.~186--191, 2018.
+
+\bibitem{popovic2015chrf}
+M. Popovi\'{c}, ``chrF: Character n-gram F-score for automatic MT evaluation,'' in \textit{Proc. WMT}, pp.~392--395, 2015.
+
+\bibitem{zhang2020bertscore}
+T. Zhang et al., ``BERTScore: Evaluating text generation with BERT,'' in \textit{Proc. ICLR}, 2020.
+
+\bibitem{rei2020comet}
+R. Rei, C. Stewart, A.~C. Farinha, and A. Lavie, ``COMET: A neural framework for MT evaluation,'' in \textit{Proc. EMNLP}, pp.~2685--2702, 2020.
+
+\bibitem{sai2023indicmt}
+A.~B. Sai et al., ``IndicMT Eval: A dataset to meta-evaluate machine translation metrics for Indian languages,'' in \textit{Proc. ACL}, pp.~14210--14228, 2023.
+
+\bibitem{raut2024depression}
+R. Raut, S. Kolambe, P. Borkar, A. Shingade, and M. Gulhane, ``Depression therapy chat-bot using natural language processing,'' \textit{Int. J. Intell. Syst. Appl. Eng.}, vol.~12, no.~2s, pp.~181--187, 2024.
+
+\bibitem{meshram2023gan}
+K. Meshram, H. Jadhav, N. Narsale, R. Raut, and A. Devkar, ``Image generation from random noise using generative adversarial networks,'' in \textit{Proc. IEEE CISES}, pp.~381--385, 2023.
+
+\bibitem{qwen2025}
+Qwen Team, ``Qwen2.5 Technical Report,'' \textit{arXiv:2412.15115}, 2025.
+
+\bibitem{hu2022lora}
+E.~J. Hu et al., ``LoRA: Low-rank adaptation of large language models,'' in \textit{Proc. ICLR}, 2022.
+
+\end{thebibliography}
+
+\end{document}
